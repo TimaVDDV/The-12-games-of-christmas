@@ -84,3 +84,34 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const SUPABASE_URL='https://ayeqiqflkmtfbogrlnkt.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_s9dYNRL3nTgl_NffWDgw_3inUgrSh';
+const supabase=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+const state={room:null,players:[],session:null,playerId:null,isHost:false,role:null,briefing:null,channel:null,audio:null,audioOn:false,currentGame:1,scores:[]};
+for(let i=0;i<70;i++){let f=document.createElement('i');f.className='flake';let z=2+Math.random()*3;f.style.cssText=`left:${Math.random()*100}%;width:${z}px;height:${z}px;opacity:${.25+Math.random()*.65};animation-duration:${9+Math.random()*14}s;animation-delay:${-Math.random()*20}s`;$('#snow').appendChild(f)}
+function showTransition(k,t,c,action){$('#transitionKicker').textContent=k;$('#transitionTitle').textContent=t;$('#transitionCopy').textContent=c;$('#transitionScreen').classList.add('show');$('#transitionContinue').onclick=()=>{$('#transitionScreen').classList.remove('show');if(action)action()}}
+function toast(t){let n=$('#notice');n.textContent=t;n.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>n.classList.remove('show'),4500)}
+function go(v){$$('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+v));$$('.nav [data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===v));window.scrollTo({top:0,behavior:'smooth'});if(v==='scores')renderScores()}
+$$('[data-view]').forEach(x=>x.addEventListener('click',()=>go(x.dataset.view)));
+$('#enterBtn').onclick=()=>$('#experience').scrollIntoView({behavior:'smooth'});
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function ensureSession(){let {data:{session},error}=await supabase.auth.getSession();if(error)throw error;if(session)return session;const signed=await supabase.auth.signInAnonymously();if(signed.error){throw new Error('Anonymous sign-in is not enabled yet. In Supabase, open Authentication → Sign In / Providers → Anonymous Sign-Ins and enable it, then reload this page.')}return signed.data.session}
+function showError(error){console.error(error);toast(error?.message||'Something went wrong. Please try again.')}
+function saveRoom(roomId,playerId){localStorage.setItem('christmas_room_id',roomId);localStorage.setItem('christmas_player_id',playerId);state.playerId=playerId}
+function clearRoom(){localStorage.removeItem('christmas_room_id');localStorage.removeItem('christmas_player_id');state.room=null;state.players=[];state.session=null;state.role=null;state.briefing=null;if(state.channel){supabase.removeChannel(state.channel);state.channel=null}}
+async function createRoom(){try{const name=$('#hostName').value.trim();if(!name)throw new Error('Please enter your player name.');await ensureSession();const {data,error}=await supabase.rpc('create_room',{p_display_name:name,p_mode:'physical'});if(error)throw error;saveRoom(data.room_id,data.player_id);await enterRoom(data.room_id);toast('Your room is ready. Share the code or QR invitation!')}catch(e){showError(e)}}
+async function joinRoom(){try{const name=$('#joinName').value.trim(),code=$('#joinCode').value.trim().toUpperCase();if(!name)throw new Error('Please enter your player name.');if(!/^[A-Z0-9]{6}$/.test(code))throw new Error('Enter the six-character room code.');await ensureSession();const {data,error}=await supabase.rpc('join_room',{p_room_code:code,p_display_name:name});if(error)throw error;saveRoom(data.room_id,data.player_id);await enterRoom(data.room_id);toast('You joined the Christmas room.')}catch(e){showError(e)}}
+$('#createRoom').onclick=createRoom;$('#joinRoom').onclick=joinRoom;
+async function enterRoom(roomId){go('room');await loadRoom();if(state.channel)supabase.removeChannel(state.channel);state.channel=supabase.channel('christmas-room-'+roomId)
+ .on('postgres_changes',{event:'*',schema:'public',table:'players',filter:`room_id=eq.${roomId}`},()=>loadRoom())
+ .on('postgres_changes',{event:'*',schema:'public',table:'rooms',filter:`id=eq.${roomId}`},()=>loadRoom())
+ .on('postgres_changes',{event:'*',schema:'public',table:'game_sessions',filter:`room_id=eq.${roomId}`},()=>loadRoom())
+ .on('postgres_changes',{event:'*',schema:'public',table:'scores'},()=>loadScores())
+ .subscribe();}
+async function loadRoom(){if(!state.room&& !localStorage.getItem('christmas_room_id'))return;const roomId=state.room?.id||localStorage.getItem('christmas_room_id');if(!roomId)return;
+ const [{data:room,error:roomErr},{data:players,error:playersErr},{data:session,error:sessionErr}]=await Promise.all([
+  supabase.from('rooms').select('id,room_code,host_user_id,status,max_players,mode').eq('id',roomId).single(),
+  supabase.from('players').select('id,user_id,display_name,is_active,joined_at').eq('room_id',roomId).eq('is_active',true).order('joined_at'),
+  supabase.from('game_sessions').select('id,current_game_number,status,started_at,updated_at').eq('room_id',roomId).order('started_at',{ascending:false}).limit(1).maybeSingle()
+ ]);
